@@ -109,6 +109,16 @@ class NerfSyntheticDataset(Dataset):
                       "run src/fedit/dataset_creation.py first. Skipping.")
                 continue
             self.metadata.extend(_load_pickle_records(meta_file))
+        ## The SD safety checker returns all-black images for flagged edits; such pairs carry no
+        ## edit signal and made training diverge (NaN), so they are skipped.
+        kept = []
+        for r in self.metadata:
+            ims = [imageio.imread(os.path.join(self.folder_path, r[k])) for k in ("starting_view_file", "target_view_file")]
+            if all(im.max() > 0 for im in ims):
+                kept.append(r)
+        if len(kept) < len(self.metadata):
+            print(f"[nerf_synthetic] skipped {len(self.metadata) - len(kept)} pair(s) with an all-black edited image")
+        self.metadata = kept
         if len(self.metadata) == 0:
             raise RuntimeError(f"No edited training pairs found under {self.folder_path}")
 
