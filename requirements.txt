@@ -1,0 +1,27 @@
+# Free-Editor, paper-faithful environment (tested: Python 3.9, CUDA 11.8 wheels, RTX A6000)
+#   conda create -n fedit python=3.9 -y && conda activate fedit
+#   pip install torch==2.1.2+cu118 torchvision==0.16.2+cu118 --extra-index-url https://download.pytorch.org/whl/cu118
+#   pip install -r requirements.txt
+numpy==1.26.4
+ConfigArgParse==1.7
+imageio==2.34.0
+imageio-ffmpeg==0.4.9
+opencv-python-headless==4.9.0.80
+scipy==1.12.0
+scikit-image==0.22.0
+lpips==0.1.4
+einops==0.7.0
+tqdm
+matplotlib==3.8.3
+omegaconf==2.3.0
+pytorch-lightning==2.2.1
+transformers==4.38.2
+diffusers==0.29.2
+accelerate==0.28.0
+huggingface-hub==0.23.4
+safetensors
+ftfy
+regex
+sentencepiece
+setuptools<81
+clip @ git+https://github.com/openai/CLIP.git@d05afc436d78f1c48dc0dbf8e5980a9d471f35f6
