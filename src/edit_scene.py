@@ -2,7 +2,7 @@
 
 Example (NeRF-Synthetic layout):
     python src/edit_scene.py --config src/configs/fed_nerf_synthetic.txt \
-        --ckpt_path out/fed_nerf_synthetic/model_020000.pth \
+        --ckpt_path out/fed_nerf_synthetic/model_006000.pth \
         --datadir data --scene lego --start_view_id 0 \
         --prompt "a lego bulldozer in Vincent van Gogh painting style" \
         --out_dir outputs/lego_vangogh

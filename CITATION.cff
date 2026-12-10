@@ -1,0 +1,38 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite the paper below."
+title: "Free-Editor: Zero-shot Text-driven 3D Scene Editing"
+type: software
+authors:
+  - family-names: Karim
+    given-names: Nazmul
+  - family-names: Iqbal
+    given-names: Hasan
+  - family-names: Khalid
+    given-names: Umar
+  - family-names: Chen
+    given-names: Chen
+  - family-names: Hua
+    given-names: Jing
+repository-code: "https://github.com/nazmul-karim170/Free-Editor"
+url: "https://free-editor.github.io/"
+license: MIT
+keywords: [3D scene editing, NeRF, generalizable NeRF, diffusion models, text-driven editing]
+preferred-citation:
+  type: conference-paper
+  title: "Free-Editor: Zero-shot Text-driven 3D Scene Editing"
+  authors:
+    - family-names: Karim
+      given-names: Nazmul
+    - family-names: Iqbal
+      given-names: Hasan
+    - family-names: Khalid
+      given-names: Umar
+    - family-names: Chen
+      given-names: Chen
+    - family-names: Hua
+      given-names: Jing
+  collection-title: "European Conference on Computer Vision (ECCV)"
+  year: 2024
+  identifiers:
+    - type: other
+      value: "arXiv:2312.13663"

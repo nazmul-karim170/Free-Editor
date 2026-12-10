@@ -15,7 +15,7 @@ paper's LLFF tables.
 
 Example:
     python src/eval_edit.py --config src/configs/fed_nerf_synthetic.txt \
-        --ckpt_path out/fed_nerf_synthetic/model_020000.pth --datadir data \
+        --ckpt_path out/fed_nerf_synthetic/model_006000.pth --datadir data \
         --eval_scenes lego --out_json outputs/eval_lego.json
 """
 import os
@@ -85,6 +85,9 @@ def main():
         for k, r in enumerate(recs):
             tgt_edit = imageio.imread(os.path.join(root, r["target_view_file"])).astype(np.float32)[..., :3] / 255.0
             start_edit = imageio.imread(os.path.join(root, r["starting_view_file"])).astype(np.float32)[..., :3] / 255.0
+            if tgt_edit.max() == 0 or start_edit.max() == 0:   # SD safety-checker black image: no edit to evaluate
+                print(f"{scene} pair {k}: skipped (all-black edited image)")
+                continue
             ids = _to_numpy(r["nearest_pose_ids"]).astype(int).reshape(-1)[: args.num_source_views]  # deterministic
             src_rgbs = [start_edit] + [load_rgb(train_files[i]) for i in ids]
             H, W = start_edit.shape[:2]
