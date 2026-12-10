@@ -289,10 +289,10 @@ class FEDIT(nn.Module):
         self.view_crosstrans = nn.ModuleList([])
         self.q_fcs = nn.ModuleList([])
         for i in range(args.trans_depth):
-            edit_trans_layers = []
+            edit_trans_layers = nn.ModuleList([])
             
             ## edit transformer (We can also use "Transformer" block)  
-            for i in range(args.edit_depth):
+            for _ in range(args.edit_depth):     ## (was `for i in ...`, which overwrote the outer index `i`)
                 edit_trans = Edit_Transformer_Layer(
                     dim=args.netwidth,
                     ff_hid_dim=int(args.netwidth * 4),
@@ -356,6 +356,23 @@ class FEDIT(nn.Module):
             periodic_fns=[torch.sin, torch.cos],
         )
 
+    @staticmethod
+    def _edit_step(edit_t, q_edit, start_feat, ray_diff, mask):
+        """One Edit-Transformer layer.
+
+        q_edit: [R, S, V, d] source-view tokens, start_feat: [R, S, d] starting-view token,
+        ray_diff: [R, S, V+1, 4], mask: [R, S, V+1, 1] (index 0 = starting view).
+        Every source-view token is a query whose keys are the starting-view token
+        (cross-view) and the token itself (self-view).
+        """
+        R, S, V, d = q_edit.shape
+        start = start_feat[:, :, None, :].expand(R, S, V, d)
+        k = torch.stack([start, q_edit], dim=3).reshape(R, S * V, 2, d)
+        pos = torch.stack([ray_diff[:, :, :1].expand(R, S, V, 4), ray_diff[:, :, 1:]], dim=3).reshape(R, S * V, 2, 4)
+        m = torch.stack([mask[:, :, :1].expand(R, S, V, mask.shape[-1]), mask[:, :, 1:]], dim=3).reshape(R, S * V, 2, mask.shape[-1])
+        out = edit_t(q_edit.reshape(R, S * V, d), k, pos, m)
+        return out.reshape(R, S, V, d)
+
     def forward(self, rgb_feat, ray_diff, mask, pts, ray_d):
         
         ## Compute positional embeddings (To aggregate features along the epipolar line)
@@ -385,13 +402,14 @@ class FEDIT(nn.Module):
             zip(self.edit_crosstrans, self.view_crosstrans, self.q_fcs, self.view_selftrans)
         ):
             
-            ## Edit transformer to tranfer edits from starting to source views 
+            ## Edit transformer to transfer edits from the starting view to the source views.
+            ## Each source-view token attends to {starting view (cross-view), itself (self-view)}.
             for edit_t  in edit_trans:
-                q_edit = edit_t(q_edit, start_rgb_feat, ray_diff, mask )              ## you need to understand what does (ray_diff, mask) do
+                q_edit = self._edit_step(edit_t, q_edit, start_rgb_feat, ray_diff, mask)
             
-            ## View transformer to update q
+            ## View transformer to update q (source views only; index 0 is the starting view)
             q = q_edit.max(dim=2)[0]
-            q = crosstrans(q, q_edit, ray_diff, mask)
+            q = crosstrans(q, q_edit, ray_diff[:, :, 1:], mask[:, :, 1:])
             
             ## Embed positional information
             if i % 2 == 0:

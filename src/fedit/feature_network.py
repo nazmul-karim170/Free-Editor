@@ -174,7 +174,7 @@ class upconv(nn.Module):
 class ResUNet(nn.Module):
     def __init__(
         self,
-        encoder="resnet50",
+        encoder="resnet34",  # BasicBlock + [3,4,6,3] layers == ResNet-34 (as in GNT); "resnet50" gave a channel mismatch
         coarse_out_ch=32,
         fine_out_ch=32,
         norm_layer=None,

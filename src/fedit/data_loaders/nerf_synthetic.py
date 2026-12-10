@@ -44,7 +44,34 @@ def get_intrinsics_from_hwf(h, w, focal):
     )
 
 
+def _load_pickle_records(path):
+    """dataset_creation.py appends one pickle record per edited pair to the same file."""
+    records = []
+    with open(path, "rb") as fp:
+        while True:
+            try:
+                records.append(pickle.load(fp))
+            except EOFError:
+                break
+    return records
+
+
+def _to_numpy(x):
+    if torch.is_tensor(x):
+        x = x.cpu().numpy()
+    x = np.asarray(x)
+    # dataset_creation.py stores batched tensors (leading batch dim of 1)
+    return x[0] if x.ndim > 1 and x.shape[0] == 1 else x
+
+
 class NerfSyntheticDataset(Dataset):
+    """Training/validation pairs produced by src/fedit/dataset_creation.py.
+
+    Each item = (edited starting view + M unedited source views) -> edited target view.
+    The edited starting view is always placed first in ``src_rgbs`` because the Edit
+    Transformer (fedit/transformer_network.py) reads the starting view at index 0.
+    """
+
     def __init__(
         self,
         args,
@@ -53,7 +80,10 @@ class NerfSyntheticDataset(Dataset):
         scenes=(),
         **kwargs
     ):
-        self.folder_path = os.path.join(args.rootdir, "../../../data/nerf_synthetic/")
+        if getattr(args, "datadir", None):
+            self.folder_path = os.path.join(args.datadir, "nerf_synthetic")
+        else:
+            self.folder_path = os.path.join(args.rootdir, "../../../data/nerf_synthetic/")
         self.rectify_inplane_rotation = args.rectify_inplane_rotation
         if mode == "validation":
             mode = "val"
@@ -70,88 +100,44 @@ class NerfSyntheticDataset(Dataset):
             scenes = all_scenes
 
         print("loading {} for {}".format(scenes, mode))
-        self.render_rgb_files = []
-        self.render_poses = []
-        self.render_intrinsics = []
         self.metadata = []
-
+        self._cameras = {}
         for scene in scenes:
-            self.scene_path = os.path.join(self.folder_path, scene)
-            
-            ## Load the Metadata 
-            with open(self.scene_path.joinpath(f"{scene}_edited_metadata.pkl"), "rb") as file:
-                self.scene_metadata = pickle.load(file)
-
-            self.metadata.extend(self.scene_metadata)
-
-            # pose_file = os.path.join(self.scene_path, "transforms_{}.json".format(mode))
-            # rgb_files, intrinsics, poses = read_cameras(pose_file)
-            # if self.mode != "train":
-            #     rgb_files = rgb_files[:: self.testskip]
-            #     intrinsics = intrinsics[:: self.testskip]
-            #     poses = poses[:: self.testskip]
-            # self.render_rgb_files.extend(rgb_files)
-            # self.render_poses.extend(poses)
-            # self.render_intrinsics.extend(intrinsics)
+            meta_file = os.path.join(self.folder_path, scene, f"{scene}_edited_metadata.pkl")
+            if not os.path.isfile(meta_file):
+                print(f"[nerf_synthetic] no edited metadata for scene '{scene}' ({meta_file}); "
+                      "run src/fedit/dataset_creation.py first. Skipping.")
+                continue
+            self.metadata.extend(_load_pickle_records(meta_file))
+        if len(self.metadata) == 0:
+            raise RuntimeError(f"No edited training pairs found under {self.folder_path}")
 
     def __len__(self):
-        return len(self.render_rgb_files)
+        return len(self.metadata)
+
+    def _train_cameras(self, scene_name):
+        if scene_name not in self._cameras:
+            pose_file = os.path.join(self.folder_path, scene_name, "transforms_train.json")
+            self._cameras[scene_name] = read_cameras(pose_file)
+        return self._cameras[scene_name]
 
     def __getitem__(self, idx):
-        
-        ## Load the starting and target view
         metadata = self.metadata[idx]
-        starting_view  = imageio.imread(os.path.join(self.folder_path,metadata["starting_view_file"])).astype(np.float32) / 255.0 
-        target_view    = imageio.imread(os.path.join(self.folder_path,metadata["target_view_file"])).astype(np.float32) / 255.0
-        render_pose    = metadata["render_pose"] 
-        target_camera  = metadata["target_camera_matrices"]
-        start_camera   = metadata["starting_camera_matrices"]
-        scene_name     = metadata["scene_name"]
-        nearest_pose_ids = metadata["nearest_pose_ids"]          ## make sure to select at least (2*self.num_source_views) 
-        nearest_pose_ids = np.random.choice(nearest_pose_ids, self.num_source_views, replace=False)
+        starting_view = imageio.imread(os.path.join(self.folder_path, metadata["starting_view_file"])).astype(np.float32) / 255.0
+        target_view = imageio.imread(os.path.join(self.folder_path, metadata["target_view_file"])).astype(np.float32) / 255.0
+        render_pose = _to_numpy(metadata["render_pose"])
+        target_camera = _to_numpy(metadata["target_camera_matrices"]).astype(np.float32)
+        start_camera = _to_numpy(metadata["starting_camera_matrices"]).astype(np.float32)
+        scene_name = metadata["scene_name"]
+        nearest_pose_ids = _to_numpy(metadata["nearest_pose_ids"]).astype(np.int64).reshape(-1)
+        n_src = min(self.num_source_views, len(nearest_pose_ids))
+        nearest_pose_ids = np.random.choice(nearest_pose_ids, n_src, replace=False)
 
-        ## Based on the scene, get the pose file
-        scene_path = os.path.join(self.folder_path, scene_name)
-        train_pose_file = os.path.join(scene_path, "transforms_train.json".format(self.mode))
-        train_rgb_files, train_intrinsics, train_poses = read_cameras(train_pose_file)
-  
-        # if self.mode == "train":
-        #     id_render = int(os.path.basename(rgb_file)[:-4].split("_")[1])
-        #     subsample_factor = np.random.choice(np.arange(1, 4), p=[0.3, 0.5, 0.2])
-        # else:
-        #     id_render = -1
-        #     subsample_factor = 1
+        train_rgb_files, train_intrinsics, train_poses = self._train_cameras(scene_name)
 
-        # rgb = imageio.imread(rgb_file).astype(np.float32) / 255.0
-        # rgb = rgb[..., [-1]] * rgb[..., :3] + 1 - rgb[..., [-1]]
-        # img_size = rgb.shape[:2]
-        # camera = np.concatenate(
-        #     (list(img_size), render_intrinsics.flatten(), render_pose.flatten())
-        # ).astype(np.float32)
-
-        # nearest_pose_ids = get_nearest_pose_ids(
-        #     render_pose,
-        #     train_poses,
-        #     int(self.num_source_views * subsample_factor),
-        #     tar_id=id_render,
-        #     angular_dist_method="vector",
-        # )
-
-        # nearest_pose_ids = np.random.choice(nearest_pose_ids, self.num_source_views, replace=False)
-
-        # assert id_render not in nearest_pose_ids
-        # # occasionally include input image
-        # if np.random.choice([0, 1], p=[0.995, 0.005]) and self.mode == "train":
-        #     nearest_pose_ids[np.random.choice(len(nearest_pose_ids))] = id_render
-
-        src_rgbs = []
-        src_cameras = []
-        
-        ## First one is the starting view
-        src_rgb.append(starting_view)
-        src_cameras.append(start_camera)
-
-        ## Rest is the source views
+        ## First one is the (edited) starting view, the rest are unedited source views
+        src_rgbs = [starting_view[..., :3]]
+        src_cameras = [start_camera]
         for id in nearest_pose_ids:
             src_rgb = imageio.imread(train_rgb_files[id]).astype(np.float32) / 255.0
             src_rgb = src_rgb[..., [-1]] * src_rgb[..., :3] + 1 - src_rgb[..., [-1]]
@@ -172,14 +158,13 @@ class NerfSyntheticDataset(Dataset):
 
         near_depth = 2.0
         far_depth = 6.0
-
         depth_range = torch.tensor([near_depth, far_depth])
 
         return {
             "rgb": torch.from_numpy(target_view[..., :3]),
             "camera": torch.from_numpy(target_camera),
             "rgb_path": metadata["target_view_file"],
-            "src_rgbs": torch.from_numpy(src_rgbs[..., :3]), ## First one is the starting view
+            "src_rgbs": torch.from_numpy(src_rgbs[..., :3]),  ## first one is the starting view
             "src_cameras": torch.from_numpy(src_cameras),
             "depth_range": depth_range,
         }
