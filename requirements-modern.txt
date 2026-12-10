@@ -1,0 +1,28 @@
+# OPTIONAL environment for the modern 2D editing backbone (--editor flux2-klein), see docs/BACKBONES.md
+# (tested: Python 3.10, CUDA 12.4 wheels, RTX A6000)
+#   conda create -n fedit-modern python=3.10 -y && conda activate fedit-modern
+#   pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cu124
+#   pip install -r requirements-modern.txt
+numpy==1.26.4
+diffusers==0.37.0
+transformers==4.57.1
+accelerate==1.10.1
+huggingface-hub==0.36.2
+safetensors
+sentencepiece
+ConfigArgParse==1.7
+imageio==2.34.0
+imageio-ffmpeg==0.4.9
+opencv-python-headless==4.10.0.84
+scipy
+scikit-image
+lpips==0.1.4
+einops
+omegaconf
+pytorch-lightning==2.2.1
+tqdm
+matplotlib
+ftfy
+regex
+setuptools<81
+clip @ git+https://github.com/openai/CLIP.git@d05afc436d78f1c48dc0dbf8e5980a9d471f35f6
