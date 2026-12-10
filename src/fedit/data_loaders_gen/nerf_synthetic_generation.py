@@ -52,7 +52,7 @@ class NerfSynthGenerationDataset(Dataset):
         scenes=(),
         **kwargs
     ):
-        self.folder_path = os.path.join(args.rootdir, "../../../data/nerf_synthetic/")  ## change this according to your data path
+        self.folder_path = getattr(args, "gen_datadir", None) or os.path.join(args.rootdir, "../../../data/nerf_synthetic/")  ## change this according to your data path
         self.rectify_inplane_rotation = args.rectify_inplane_rotation
         if mode == "validation":
             mode = "val"

@@ -6,16 +6,21 @@ import torch.utils.data.distributed
 
 from torch.utils.data import DataLoader
 
-from gnt.data_loaders import dataset_dict
-from gnt.render_image import render_single_image
-from gnt.model import GNTModel
-from gnt.sample_ray import RaySamplerSingleImage
+from fedit.data_loaders import dataset_dict
+from fedit.render_image import render_single_image
+from fedit.model import FEDITModel
+from fedit.sample_ray import RaySamplerSingleImage
 from utils import img_HWC2CHW, colorize, img2psnr, lpips, ssim
 import config
 import torch.distributed as dist
-from gnt.projection import Projector
-from gnt.data_loaders.create_training_dataset import create_training_dataset
+from fedit.projection import Projector
+from fedit.data_loaders.create_training_dataset import create_training_dataset
 import imageio
+
+
+def to8b(x):
+    """float image in [0, 1] -> uint8 (recent imageio versions reject float arrays)."""
+    return (255 * np.clip(x, 0, 1)).astype(np.uint8)
 
 
 def worker_init_fn(worker_id):
@@ -78,8 +83,8 @@ def eval(args):
         loader = DataLoader(dataset, batch_size=1)
         iterator = iter(loader)
 
-    # Create GNT model
-    model = GNTModel(
+    # Create Free-Editor model
+    model = FEDITModel(
         args, load_opt=not args.no_load_opt, load_scheduler=not args.no_load_scheduler
     )
     # create projector
@@ -186,26 +191,26 @@ def log_view(
 
     rgb_coarse = rgb_coarse.permute(1, 2, 0).detach().cpu().numpy()
     filename = os.path.join(out_folder, prefix[:-1] + "_{:03d}_coarse.png".format(global_step))
-    imageio.imwrite(filename, rgb_coarse)
+    imageio.imwrite(filename, to8b(rgb_coarse))
 
     if depth_coarse is not None:
         depth_coarse = depth_coarse.permute(1, 2, 0).detach().cpu().numpy()
         filename = os.path.join(
             out_folder, prefix[:-1] + "_{:03d}_coarse_depth.png".format(global_step)
         )
-        imageio.imwrite(filename, depth_coarse)
+        imageio.imwrite(filename, to8b(depth_coarse))
 
     if rgb_fine is not None:
         rgb_fine = rgb_fine.permute(1, 2, 0).detach().cpu().numpy()
         filename = os.path.join(out_folder, prefix[:-1] + "_{:03d}_fine.png".format(global_step))
-        imageio.imwrite(filename, rgb_fine)
+        imageio.imwrite(filename, to8b(rgb_fine))
 
     if depth_fine is not None:
         depth_fine = depth_fine.permute(1, 2, 0).detach().cpu().numpy()
         filename = os.path.join(
             out_folder, prefix[:-1] + "_{:03d}_fine_depth.png".format(global_step)
         )
-        imageio.imwrite(filename, depth_fine)
+        imageio.imwrite(filename, to8b(depth_fine))
 
     # write scalar
     pred_rgb = (

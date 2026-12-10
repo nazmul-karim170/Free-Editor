@@ -4,7 +4,6 @@ import sys
 from pathlib import Path
 
 import os 
-import k_diffusion
 import numpy as np
 import torch
 import torch.nn as nn
@@ -19,8 +18,12 @@ from pathlib import Path
 import pickle
 import glob
 
-# sys.path.append("./")
-# sys.path.append("./stable_diffusion")
+# Make `config_data_generation` (in src/) and `data_loaders_gen` (in src/fedit/)
+# importable no matter which directory the script is launched from.
+_THIS_DIR = os.path.dirname(os.path.abspath(__file__))
+for _p in (_THIS_DIR, os.path.dirname(_THIS_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 # from ldm.modules.attention import CrossAttention
 # from ldm.util import instantiate_from_config
@@ -53,11 +56,11 @@ def to_d(x, sigma, denoised):
 
             ### Edit with Stable Diffusion if you have enough GPU resources ##
             ##################################################################
-def initialize_stable_diffusion(model_name="stable_diffusion/stable-diffusion-3-medium", device='cuda'):
+def initialize_stable_diffusion(model_name="stable-diffusion-v1-5/stable-diffusion-v1-5", device='cuda'):
     
     ## Load the Stable Diffusion pipeline  
     # pipe = StableDiffusion3Pipeline.from_pretrained("stabilityai/stable-diffusion-3-medium-diffusers", torch_dtype=torch.float16)         ## It does not support text-to-image editing yet
-    pipe = DiffusionPipeline.from_pretrained("stable-diffusion-v1-5/stable-diffusion-v1-5", custom_pipeline="stable_diffusion_mega", torch_dtype=torch.float16, variant="fp16")
+    pipe = DiffusionPipeline.from_pretrained(model_name, custom_pipeline="stable_diffusion_mega", torch_dtype=torch.float16, variant="fp16")
 
     ## Use the UniPC Scheduler for Faster Inference (optional)
     pipe.scheduler = UniPCMultistepScheduler.from_config(pipe.scheduler.config)
@@ -111,10 +114,10 @@ def torch_to_pil(image: torch.Tensor) -> Image.Image:
     image = Image.fromarray(image.astype(np.uint8))
     return image
 
-def pil_to_torch(image):
+def pil_to_torch(image, device="cuda"):
     transform = transforms.ToTensor()
     tensor_image = transform(image)
-    return tensor_image.unsqueeze(0).to("cuda")
+    return tensor_image.unsqueeze(0).to(device)
 
 def main():
     parser = argparse.ArgumentParser()
@@ -190,14 +193,41 @@ def main():
         default=0.4,
         help="CLIP threshold for image-image similarity.",
     )
-    opt = parser.parse_args()
+    ## Options added for usability; every default reproduces the original behaviour.
+    parser.add_argument("--datadir", type=str, default="../../../data",
+                        help="Root folder that contains the datasets (e.g. <datadir>/nerf_synthetic).")
+    parser.add_argument("--datasets", nargs="+",
+                        default=['nerf_synthetic', 'real_iconic_noface',  'shiny', 'spaces', 'ibrnet_collected', 'realestate10k', 'google_scanned_objects', 'deepvoxels'],
+                        help="Datasets to process (sub-folders of --datadir).")
+    parser.add_argument("--scenes", nargs="+", default=None,
+                        help="Optional subset of scene names to process (nerf_synthetic / folder-based datasets).")
+    parser.add_argument("--max-scenes", type=int, default=1,
+                        help="Scenes processed per dataset (the original script stopped after the first one). -1 = all.")
+    parser.add_argument("--skip-missing", action="store_true",
+                        help="Skip datasets whose folder does not exist instead of raising an error.")
+    parser.add_argument("--seed", type=int, default=None,
+                        help="Global seed. Default: the original behaviour (drawn from torch's default generator).")
+    parser.add_argument("--sd-model", type=str, default="stable-diffusion-v1-5/stable-diffusion-v1-5",
+                        help="Diffusers id/path of the 2D editing model (original backbone: SD v1.5 img2img).")
+    parser.add_argument("--editor", type=str, default="sd15", choices=["sd15", "flux2-klein"],
+                        help="2D editing backbone. 'sd15' = original (paper code). 'flux2-klein' = optional modern backbone (see docs/BACKBONES.md).")
+    parser.add_argument("--sd-device", type=str, default="cuda:1", help="Device for the 2D editing model.")
+    parser.add_argument("--aux-device", type=str, default="cuda:0", help="Device for BLIP captioning and CLIP filtering.")
+    parser.add_argument("--fix-image-cast", action="store_true",
+                        help="Convert views to uint8 as (255*x).astype(uint8). The original code computes "
+                             "255*(x.astype(uint8)), which binarises the views fed to the editor. Off by default "
+                             "so that default outputs stay identical to the original code.")
+    opt, _ = parser.parse_known_args()
 
-    global_seed = torch.randint(1 << 32, ()).item()
+    if opt.seed is None:
+        global_seed = torch.randint(1 << 32, ()).item()
+    else:
+        global_seed = opt.seed
     print(f"Global seed: {global_seed}")
     seed_everything(global_seed)
 
     ## For Metrics 
-    clip_similarity = ClipSimilarity().cuda()
+    clip_similarity = ClipSimilarity().to(opt.aux_device)
 
                 ## Initialize Models###
                 #######################
@@ -205,18 +235,22 @@ def main():
     model_name_caption = "Salesforce/blip-image-captioning-base" 
     processor = BlipProcessor.from_pretrained(model_name_caption)
     processor.image_processor.do_rescale = False                                          ## Ensure rescaling is disabled if input images are already normalized
-    cap_model = BlipForConditionalGeneration.from_pretrained(model_name_caption).to("cuda:0")
+    cap_model = BlipForConditionalGeneration.from_pretrained(model_name_caption).to(opt.aux_device)
 
     # ## Load the Stable Diffusion Model
-    SD_pipe = initialize_stable_diffusion(device="cuda:1")
+    if opt.editor == "sd15":
+        SD_pipe = initialize_stable_diffusion(model_name=opt.sd_model, device=opt.sd_device)
+    else:
+        from modern_editor import initialize_modern_editor
+        SD_pipe = initialize_modern_editor(opt.editor, device=opt.sd_device)
 
     # ## Load the IP2P model (if enough GPU resources are not available)
     # IP2P_pipe = IP2P_intitialization(device="cuda:1")
 
     ## List All the Dataset Classes and Go through all of them one by one 
     parser = config_data_generation.config_parser()
-    args = parser.parse_args()
-    train_datasets = ['nerf_synthetic', 'real_iconic_noface',  'shiny', 'spaces', 'ibrnet_collected', 'realestate10k', 'google_scanned_objects', 'deepvoxels']
+    args, _ = parser.parse_known_args()
+    train_datasets = opt.datasets
          
             ### Sample Editing Styles ###
     painting_styles = ["Baroque",  "sci-fi style", "Realism","Impressionism","Op Art","Fauvism","Tonalism","Ashcan School","Rococo","Symbolism","Outsider Art"]
@@ -233,12 +267,18 @@ def main():
     for dataset in train_datasets:
 
         ## Dataset Directory
-        relative_data_path = "../../../data"        ## Change it according to your directories
+        relative_data_path = opt.datadir        ## Change it with --datadir
         dataset_dir = os.path.join(relative_data_path, dataset)
         print("We are Processing the Dataset: ", dataset)
+        if not os.path.isdir(dataset_dir) and opt.skip_missing:
+            print("Skipping missing dataset folder:", dataset_dir)
+            continue
+        args.gen_datadir = dataset_dir          ## used by the generation data loaders
         
         if dataset == 'nerf_synthetic':
             train_scenes = ["chair", "drums", "lego", "hotdog", "materials", "mic", "ship"]
+            if opt.scenes:
+                train_scenes = [s for s in train_scenes if s in opt.scenes]
         elif dataset == 'realestate10k':
             dataset_dir = os.path.join(dataset_dir, 'frames')
             train_scenes = [name for name in os.listdir(dataset_dir) if os.path.isdir(os.path.join(dataset_dir, name))]
@@ -272,7 +312,7 @@ def main():
         for i, scene in enumerate(train_scenes):            
             print("Processing the Scene: ", scene)
 
-            if i > 0:
+            if opt.max_scenes >= 0 and i >= opt.max_scenes:
                 break 
 
             ## Edited Data Saving Directory (Relative)
@@ -315,7 +355,7 @@ def main():
                     ## BLIP Captioning Model
                     with torch.no_grad():
                         caption_rgb = batch["caption_rgb"]
-                        inputs = processor(caption_rgb, return_tensors="pt").to("cuda:0")                       ## Put the Image into GPU
+                        inputs = processor(caption_rgb, return_tensors="pt").to(opt.aux_device)                       ## Put the Image into GPU
                         out    = cap_model.generate(**inputs)                                                   ## Get the Prediction
                         # generated_cap = processor.batch_decode(out, skip_special_tokens=True)[0].strip()      ## Generate the Caption
                         generated_cap = processor.decode(out[0], skip_special_tokens=True)                      ## Generate the Caption
@@ -348,8 +388,12 @@ def main():
                     print("Generated Prompt:", editing_prompt)
                 
                     ## Get the starting and target views 
-                    starting_view = Image.fromarray(255*batch["starting_view"].numpy().squeeze().astype(np.uint8))
-                    target_view   = Image.fromarray(255*batch["traget_rgb"].numpy().squeeze().astype(np.uint8))
+                    if opt.fix_image_cast:
+                        starting_view = Image.fromarray((255*batch["starting_view"].numpy().squeeze()).astype(np.uint8))
+                        target_view   = Image.fromarray((255*batch["traget_rgb"].numpy().squeeze()).astype(np.uint8))
+                    else:   ## original behaviour (binarises the image, see --fix-image-cast)
+                        starting_view = Image.fromarray(255*batch["starting_view"].numpy().squeeze().astype(np.uint8))
+                        target_view   = Image.fromarray(255*batch["traget_rgb"].numpy().squeeze().astype(np.uint8))
                     nearest_pose_ids  = batch["nearest_pose_ids"]
 
                     width, height = starting_view.size
@@ -380,7 +424,7 @@ def main():
                             #     target_view_ed   = Edit_with_IP2P(IP2P_pipe, target_view, editing_prompt_SD, num_inference_steps=30, guidance_scale=cfg_scale, image_guidance_scale=1.5)
 
                             clip_sim_0, clip_sim_1, clip_sim_dir_0, clip_sim_dir_1, clip_sim_image = clip_similarity(
-                                pil_to_torch(target_view_ed), pil_to_torch(starting_view_ed), [editing_prompt], [editing_prompt],  pil_to_torch(target_view), pil_to_torch(starting_view),[generated_cap]
+                                pil_to_torch(target_view_ed, opt.aux_device), pil_to_torch(starting_view_ed, opt.aux_device), [editing_prompt], [editing_prompt],  pil_to_torch(target_view, opt.aux_device), pil_to_torch(starting_view, opt.aux_device),[generated_cap]
                             )
                             # print(clip_sim_0[0].cpu().item(), clip_sim_1, clip_sim_dir_0, clip_sim_dir_1, clip_sim_image)
 
@@ -419,7 +463,7 @@ def main():
 
                             ## Saving one edited pair info at a time
                             starting_view_file  = os.path.join(scene_edited_path,f"s_view_{index_ed}_{b_id}_{seed}.jpg")
-                            target_view_file    = os.path.join(scene_edited_path,f"t_view_{index_ed}_{b_id}_{seed}.jpg")
+                            target_view_file    = os.path.join(scene_edited_path,f"t_view{index_ed}_{b_id}_{seed}.jpg")   ## same name as the saved file
                             CLIP_text_image_sim = np.mean([clip_sim_0[0].cpu().item(),clip_sim_1[0].cpu().item()])
                             print("Edited Images Saved  ................", starting_view_file)
 
@@ -436,6 +480,8 @@ def main():
                             target_camera_matrices  = batch["target_camera_matrices"],   
                             starting_camera_matrices  = batch["starting_camera_matrices"],   
                             clip_text_to_img_similarity=CLIP_text_image_sim,  ## while training, we will prioritize edited samples based on this 
+                            editing_prompt = editing_prompt,              ## added: needed for CLIP-based evaluation (src/eval_edit.py)
+                            caption = generated_cap,
                         )
 
                         ## Save the metadata using pickle

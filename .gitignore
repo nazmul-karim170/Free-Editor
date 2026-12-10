@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+/data/
+/outputs/
+src/out/
+ViT-L-14.pt

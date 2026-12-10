@@ -12,6 +12,13 @@ def config_parser():
         help="the path to the project root directory. Replace this path with yours!",
     )
     parser.add_argument("--expname", type=str, help="experiment name")
+    parser.add_argument(
+        "--datadir",
+        type=str,
+        default=None,
+        help="root folder holding the datasets (e.g. <datadir>/nerf_synthetic). "
+        "Default: <rootdir>/../../../data, as in the original code (only used by the nerf_synthetic loader).",
+    )
     parser.add_argument("--distributed", action="store_true", help="if use distributed training")
     parser.add_argument("--local_rank", type=int, default=0, help="rank for distributed training")
     parser.add_argument(

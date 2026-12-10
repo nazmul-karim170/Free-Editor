@@ -12,7 +12,7 @@ from .shiny_data_utils import load_llff_data, batch_parse_llff_poses
 
 class ShinyGenerationDataset(Dataset):
     def __init__(self, args, mode, scenes=(), random_crop=True, **kwargs):
-        self.folder_path = os.path.join(args.rootdir, "../../../data/shiny/")
+        self.folder_path = getattr(args, "gen_datadir", None) or os.path.join(args.rootdir, "../../../data/shiny/")
         self.args = args
         self.mode = mode  # train / test / validation
         self.num_source_views = args.num_source_views

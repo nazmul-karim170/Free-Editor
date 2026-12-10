@@ -21,6 +21,11 @@ from fedit.data_loaders.create_training_dataset import create_training_dataset
 import imageio
 
 
+def to8b(x):
+    """float image in [0, 1] -> uint8 (recent imageio versions reject float arrays)."""
+    return (255 * np.clip(x, 0, 1)).astype(np.uint8)
+
+
 def worker_init_fn(worker_id):
     np.random.seed(np.random.get_state()[1][0] + worker_id)
 
@@ -294,11 +299,11 @@ def log_view(
 
     rgb_im = rgb_im.permute(1, 2, 0).detach().cpu().numpy()
     filename = os.path.join(out_folder, prefix[:-1] + "_{:03d}.png".format(global_step))
-    imageio.imwrite(filename, rgb_im)
+    imageio.imwrite(filename, to8b(rgb_im))
     if depth_im is not None:
         depth_im = depth_im.permute(1, 2, 0).detach().cpu().numpy()
         filename = os.path.join(out_folder, prefix[:-1] + "depth_{:03d}.png".format(global_step))
-        imageio.imwrite(filename, depth_im)
+        imageio.imwrite(filename, to8b(depth_im))
 
     # write scalar
     pred_rgb = (

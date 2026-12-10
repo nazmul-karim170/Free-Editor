@@ -1,6 +1,6 @@
 import torch
 from collections import OrderedDict
-from gnt.render_ray import render_rays
+from fedit.render_ray import render_rays
 
 
 def render_single_image(
