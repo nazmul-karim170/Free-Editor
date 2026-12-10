@@ -39,7 +39,7 @@ def parse_pose_file(file):
 # only for training
 class RealEstateGenerationDataset(Dataset):
     def __init__(self, args, mode, scenes, **kwargs):
-        self.folder_path = os.path.join(args.rootdir, "../../../data/realestate10k/")
+        self.folder_path = getattr(args, "gen_datadir", None) or os.path.join(args.rootdir, "../../../data/realestate10k/")
         # self.mode = mode  # train / test / validation
         self.num_source_views = args.num_source_views
         self.target_h, self.target_w = 450, 800

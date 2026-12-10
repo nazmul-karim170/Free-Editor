@@ -11,7 +11,7 @@ from .llff_data_utils import load_llff_data, batch_parse_llff_poses
 
 class LLFFGenerationDataset(Dataset):
     def __init__(self, args, mode, scenes, **kwargs):
-        base_dir = os.path.join(args.rootdir, "../../../data/real_iconic_noface")
+        base_dir = getattr(args, "gen_datadir", None) or os.path.join(args.rootdir, "../../../data/real_iconic_noface")
         self.args = args
         self.mode = mode      ## train / test / validation
         self.num_source_views = args.num_source_views

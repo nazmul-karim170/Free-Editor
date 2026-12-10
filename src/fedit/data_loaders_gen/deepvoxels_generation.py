@@ -13,7 +13,7 @@ from .data_utils import deepvoxels_parse_intrinsics, get_nearest_pose_ids, recti
 class DeepVoxelsGenerationDataset(Dataset):
     def __init__(self, args, subset, scenes="vase", **kwargs):  # string or list
 
-        self.folder_path = os.path.join(args.rootdir, "../../../data/deepvoxels/")
+        self.folder_path = getattr(args, "gen_datadir", None) or os.path.join(args.rootdir, "../../../data/deepvoxels/")
         self.rectify_inplane_rotation = args.rectify_inplane_rotation
         self.subset = subset  # train / test / validation
         self.num_source_views = args.num_source_views
